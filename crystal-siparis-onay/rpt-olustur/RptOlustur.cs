@@ -43,15 +43,16 @@ static class RptOlustur
 
     static int Main(string[] args)
     {
-        // .bat bos parametreleri "" olarak gonderebilir; bunlari yok say
-        args = args.Select(a => (a ?? "").Trim().Trim('"')).Where(a => a.Length > 0).ToArray();
-        if (args.Length < 1)
+        // .bat bos parametreleri "" olarak gonderebilir; sira korunur, bos = verilmemis
+        Func<int, string> P = n => n < args.Length && (args[n] ?? "").Trim().Trim('"').Length > 0 ? args[n].Trim().Trim('"') : null;
+        if (P(0) == null)
         {
-            Console.WriteLine("Kullanim: RptOlustur.exe <veri.xml> [bos.rpt]");
+            Console.WriteLine("Kullanim: RptOlustur.exe <veri.xml> [bos.rpt] [crystal-dll-klasoru]");
             return 2;
         }
-        string xml = Path.GetFullPath(args[0]);
-        string bos = args.Length > 1 ? Path.GetFullPath(args[1]) : null;
+        string xml = Path.GetFullPath(P(0));
+        string bos = P(1) != null ? Path.GetFullPath(P(1)) : null;
+        if (P(2) != null) Environment.SetEnvironmentVariable("CRYSTAL_DLL_KLASOR", Path.GetFullPath(P(2)));
         if (!File.Exists(xml))
         {
             Console.WriteLine("Veri dosyasi bulunamadi: " + xml);
@@ -88,30 +89,119 @@ static class RptOlustur
 
     // ------------------------------------------------------------ altyapi
 
+    static readonly string[] CrAdlar = {
+        "CrystalDecisions.Shared",
+        "CrystalDecisions.CrystalReports.Engine",
+        "CrystalDecisions.ReportAppServer.ClientDoc",
+        "CrystalDecisions.ReportAppServer.Controllers",
+        "CrystalDecisions.ReportAppServer.DataDefModel",
+        "CrystalDecisions.ReportAppServer.ReportDefModel",
+        "CrystalDecisions.ReportAppServer.CommonObjectModel",
+        "CrystalDecisions.ReportAppServer.CommonControls",
+        "CrystalDecisions.ReportAppServer.DataSetConversion",
+        "CrystalDecisions.ReportAppServer.XmlSerialize",
+        "CrystalDecisions.ReportAppServer.CubeDefModel",
+        "CrystalDecisions.ReportAppServer.Prompting",
+        "CrystalDecisions.ReportAppServer.ObjectFactory",
+    };
+
+    // dll adi (kucuk harf) -> diskte bulunan en uygun dosya
+    static readonly Dictionary<string, string> DiskDll = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
     static void DerlemeleriYukle()
     {
-        string[] adlar = {
-            "CrystalDecisions.Shared",
-            "CrystalDecisions.CrystalReports.Engine",
-            "CrystalDecisions.ReportAppServer.ClientDoc",
-            "CrystalDecisions.ReportAppServer.Controllers",
-            "CrystalDecisions.ReportAppServer.DataDefModel",
-            "CrystalDecisions.ReportAppServer.ReportDefModel",
-            "CrystalDecisions.ReportAppServer.CommonObjectModel",
-            "CrystalDecisions.ReportAppServer.CommonControls",
-            "CrystalDecisions.ReportAppServer.DataSetConversion",
-        };
-        foreach (string ad in adlar)
+        DiskteAra();
+        AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
         {
+            string ad = new AssemblyName(e.Name).Name;
+            string yol;
+            if (DiskDll.TryGetValue(ad, out yol)) { try { return Assembly.LoadFrom(yol); } catch { } }
+            return null;
+        };
+
+        foreach (string ad in CrAdlar)
+        {
+            Assembly a = null;
 #pragma warning disable 618
-            Assembly a = Assembly.LoadWithPartialName(ad);
+            try { a = Assembly.LoadWithPartialName(ad); } catch { }
 #pragma warning restore 618
-            if (a != null) { CrDerlemeler.Add(a); Console.WriteLine("  yuklendi: " + a.FullName); }
+            string yol;
+            if (a == null && DiskDll.TryGetValue(ad, out yol))
+            {
+                try { a = Assembly.LoadFrom(yol); }
+                catch (Exception ex) { Console.WriteLine("  yuklenemedi: " + yol + " (" + ex.Message + ")"); }
+            }
+            if (a != null) { CrDerlemeler.Add(a); Console.WriteLine("  yuklendi: " + a.GetName().Name + " " + a.GetName().Version + "  [" + a.Location + "]"); }
             else Console.WriteLine("  bulunamadi: " + ad);
         }
         if (CrDerlemeler.Count < 4)
-            throw new Exception("Crystal Reports .NET kutuphaneleri bulunamadi. 'SAP Crystal Reports runtime for .NET' " +
-                                "(Crystal Reports for Visual Studio) kurulu olmali.");
+            throw new Exception(
+                "Crystal Reports .NET kutuphaneleri bu bilgisayarda bulunamadi.\n" +
+                "  Cozum: SAP'nin ucretsiz 'SAP Crystal Reports runtime engine for .NET Framework' (64 bit)\n" +
+                "  paketini kurun (dosya adi CRRuntime_64bit_13_0_xx.msi), sonra OLUSTUR.bat'i tekrar calistirin.\n" +
+                "  Ya da CrystalDecisions.*.dll dosyalarinin oldugu klasoru 3. parametre olarak verin:\n" +
+                "     OLUSTUR.bat \"\" \"\" \"C:\\...\\dotnet\"");
+    }
+
+    static void DiskteAra()
+    {
+        var kokler = new List<string>();
+        string ek = Environment.GetEnvironmentVariable("CRYSTAL_DLL_KLASOR");
+        if (!string.IsNullOrEmpty(ek)) kokler.Add(ek);
+        string win = Environment.GetEnvironmentVariable("WINDIR") ?? @"C:\Windows";
+        kokler.Add(Path.Combine(win, @"Microsoft.NET\assembly"));
+        kokler.Add(Path.Combine(win, "assembly"));
+        foreach (string pf in new[] { Environment.GetEnvironmentVariable("ProgramFiles"),
+                                      Environment.GetEnvironmentVariable("ProgramFiles(x86)"),
+                                      Environment.GetEnvironmentVariable("ProgramW6432") })
+        {
+            if (string.IsNullOrEmpty(pf)) continue;
+            kokler.Add(Path.Combine(pf, "SAP BusinessObjects"));
+            kokler.Add(Path.Combine(pf, "Business Objects"));
+            kokler.Add(Path.Combine(pf, "SAP"));
+        }
+        Console.WriteLine("Crystal kutuphaneleri araniyor...");
+        string istenen = Environment.Is64BitProcess ? "x64" : "x86";
+        string istenmeyen = Environment.Is64BitProcess ? "x86" : "x64";
+        var adaylar = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (string kok in kokler.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(kok)) continue;
+            foreach (string dosya in GuvenliTara(kok, 9))
+            {
+                string ad = Path.GetFileNameWithoutExtension(dosya);
+                if (!CrAdlar.Contains(ad, StringComparer.OrdinalIgnoreCase)) continue;
+                List<string> l;
+                if (!adaylar.TryGetValue(ad, out l)) adaylar[ad] = l = new List<string>();
+                l.Add(dosya);
+            }
+        }
+        foreach (var kv in adaylar)
+        {
+            // Bu islemin bit'ine uyan klasoru, sonra en yuksek surumu sec
+            string sec = kv.Value
+                .OrderByDescending(y => y.IndexOf(istenen, StringComparison.OrdinalIgnoreCase) >= 0 ? 1 : 0)
+                .ThenBy(y => y.IndexOf(istenmeyen, StringComparison.OrdinalIgnoreCase) >= 0 ? 1 : 0)
+                .ThenByDescending(y => { try { return new Version(System.Diagnostics.FileVersionInfo.GetVersionInfo(y).FileVersion.Split(' ')[0]); } catch { return new Version(0, 0); } })
+                .First();
+            DiskDll[kv.Key] = sec;
+        }
+        Console.WriteLine("  diskte bulunan Crystal dll: " + DiskDll.Count);
+    }
+
+    static IEnumerable<string> GuvenliTara(string kok, int derinlik)
+    {
+        var yigin = new Stack<KeyValuePair<string, int>>();
+        yigin.Push(new KeyValuePair<string, int>(kok, 0));
+        while (yigin.Count > 0)
+        {
+            var d = yigin.Pop();
+            string[] dosyalar = new string[0], klasorler = new string[0];
+            try { dosyalar = Directory.GetFiles(d.Key, "CrystalDecisions.*.dll"); } catch { }
+            try { if (d.Value < derinlik) klasorler = Directory.GetDirectories(d.Key); } catch { }
+            foreach (string f in dosyalar) yield return f;
+            foreach (string k in klasorler) yigin.Push(new KeyValuePair<string, int>(k, d.Value + 1));
+        }
     }
 
     static Type Tip(string ad)

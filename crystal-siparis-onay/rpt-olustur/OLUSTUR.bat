@@ -3,6 +3,7 @@ setlocal
 cd /d "%~dp0"
 set "XML=%~1"
 set "BOS=%~2"
+set "DLL=%~3"
 if "%XML%"=="" set "XML=%~dp0ornek-veri.xml"
 
 set "CSC64=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -16,12 +17,12 @@ if exist "%CSC64%" "%CSC64%" /nologo /platform:x64 /out:RptOlustur_x64.exe %REFS
 if exist RptOlustur_x64.exe (
   echo.
   echo === 64 bit deneniyor ===
-  if defined BOS (RptOlustur_x64.exe "%XML%" "%BOS%") else (RptOlustur_x64.exe "%XML%")
+  RptOlustur_x64.exe "%XML%" "%BOS%" "%DLL%"
   if not errorlevel 1 goto bitti
   echo.
   echo === 64 bit olmadi, 32 bit deneniyor ===
 )
-if defined BOS (RptOlustur_x86.exe "%XML%" "%BOS%") else (RptOlustur_x86.exe "%XML%")
+RptOlustur_x86.exe "%XML%" "%BOS%" "%DLL%"
 
 :bitti
 echo.
