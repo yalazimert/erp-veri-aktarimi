@@ -43,6 +43,8 @@ static class RptOlustur
 
     static int Main(string[] args)
     {
+        // .bat bos parametreleri "" olarak gonderebilir; bunlari yok say
+        args = args.Select(a => (a ?? "").Trim().Trim('"')).Where(a => a.Length > 0).ToArray();
         if (args.Length < 1)
         {
             Console.WriteLine("Kullanim: RptOlustur.exe <veri.xml> [bos.rpt]");
@@ -50,6 +52,11 @@ static class RptOlustur
         }
         string xml = Path.GetFullPath(args[0]);
         string bos = args.Length > 1 ? Path.GetFullPath(args[1]) : null;
+        if (!File.Exists(xml))
+        {
+            Console.WriteLine("Veri dosyasi bulunamadi: " + xml);
+            return 2;
+        }
         string klasor = AppDomain.CurrentDomain.BaseDirectory;
         GorselKlasor = Path.Combine(klasor, "img");
         if (!Directory.Exists(GorselKlasor)) GorselKlasor = Path.Combine(Path.GetDirectoryName(klasor.TrimEnd('\\', '/')), "img");
